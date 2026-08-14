@@ -1,0 +1,454 @@
+#!/usr/bin/env python3
+"""Switch display layouts on Plasma 6 / Wayland, with a working Fn+F7 chooser.
+
+Plasma's own "Switch Display" OSD renders but silently does nothing when more
+than two outputs are connected. kscreen's common/osdaction.cpp opens with:
+
+    if (outputs.size() != 2) { return nullptr; }
+
+It handles exactly one internal panel plus one external, finding the external
+as "the output that is not the internal one". With a laptop panel and two
+monitors (a dock or KVM), applyAction() returns nullptr, OsdManager connects
+its completion handler to a null job, and nothing happens -- no error, no log,
+no D-Bus traffic. The D-Bus interface exposes no signal to hook either, so this
+replaces the OSD rather than driving it.
+
+Licensed GPL-2.0-or-later. See README.md.
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+VERSION = "1.0.0"
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+TYPE_PANEL = 7  # libkscreen Output::Type::Panel
+INTERNAL_PREFIXES = ("eDP", "LVDS", "DSI")
+
+MODES = ("external", "internal", "clone", "extend-left", "extend-right")
+CYCLE = ("extend-left", "external", "internal")
+
+# Breeze's own OSD icons. "sbs-sright" is spelled that way upstream.
+ICONS = {
+    "external": "osd-shutd-laptop",
+    "internal": "osd-shutd-screen",
+    "clone": "osd-duplicate",
+    "extend-left": "osd-sbs-left",
+    "extend-right": "osd-sbs-sright",
+}
+
+PREFS = os.path.join(
+    os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")),
+    "kde-powertools-display.json",
+)
+
+
+def die(msg):
+    sys.exit(f"display-layout: {msg}")
+
+
+def qml_path():
+    if os.environ.get("DISPLAY_SWITCHER_QML"):
+        return os.environ["DISPLAY_SWITCHER_QML"]
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        os.path.join(here, "display-osd.qml"),
+        os.path.join(os.path.dirname(here), "qml", "display-osd.qml"),
+        os.path.expanduser("~/.local/share/kde-powertools/display-osd.qml"),
+        "/usr/share/kde-powertools/display-osd.qml",
+    ]
+    return next((p for p in candidates if os.path.exists(p)), None)
+
+
+# --- reading the current setup ---------------------------------------------
+
+def kscreen(*args, json_out=False):
+    if not shutil.which("kscreen-doctor"):
+        die("kscreen-doctor not found (install the 'libkscreen' / 'kscreen' package)")
+    done = subprocess.run(
+        ["kscreen-doctor", *args], capture_output=True, text=True, timeout=20
+    )
+    if done.returncode != 0:
+        die(f"kscreen-doctor failed: {done.stderr.strip() or done.stdout.strip()}")
+    return json.loads(done.stdout) if json_out else done.stdout
+
+
+def uuids():
+    """Map connector name -> stable uuid.
+
+    Connector names are not stable: re-enumerating an MST chain (switching a
+    KVM, replugging a dock) renamed DP-7/DP-8 to DP-9/DP-10 for the very same
+    monitors. The uuid comes from the display itself and survives that, so
+    preferences key on it. Only `-o` reports it; `-j` does not.
+    """
+    found = {}
+    for line in ANSI.sub("", kscreen("-o")).splitlines():
+        parts = line.split()
+        if line.startswith("Output:") and len(parts) >= 4:
+            found[parts[2]] = parts[3]
+    return found
+
+
+def outputs():
+    ids = uuids()
+    outs = [o for o in kscreen("-j", json_out=True)["outputs"] if o.get("connected")]
+    for o in outs:
+        o["uuid"] = ids.get(o["name"], o["name"])
+    return outs
+
+
+def split(outs):
+    internal = [
+        o for o in outs
+        if o.get("type") == TYPE_PANEL or o["name"].startswith(INTERNAL_PREFIXES)
+    ]
+    external = [o for o in outs if o not in internal]
+    return internal, sorted(external, key=lambda o: o["pos"]["x"])
+
+
+def usable_modes(internal, external):
+    """Only the layouts that make sense for the hardware actually present.
+
+    A desktop with no panel must never be offered "internal", or applying it
+    would disable every output and black out the session.
+    """
+    if internal and external:
+        return MODES
+    if external:
+        return ("external",) + (("clone",) if len(external) > 1 else ())
+    if internal:
+        return ("internal",)
+    return ()
+
+
+def default_mode(internal, external):
+    if internal and external:
+        return "extend-left"
+    return "external" if external else "internal"
+
+
+def current_mode(internal, external):
+    on_int = any(o.get("enabled") for o in internal)
+    on_ext = any(o.get("enabled") for o in external)
+    if on_int and on_ext:
+        if any(o.get("replicationSource") for o in internal + external):
+            return "clone"
+        lap = min((o["pos"]["x"] for o in internal if o.get("enabled")), default=0)
+        ext = min((o["pos"]["x"] for o in external if o.get("enabled")), default=0)
+        return "extend-left" if lap > ext else "extend-right"
+    return "external" if on_ext else "internal"
+
+
+# --- modes ------------------------------------------------------------------
+
+def fastest(o, wh):
+    at = [m for m in o["modes"] if (m["size"]["width"], m["size"]["height"]) == wh]
+    return max(at, key=lambda m: m["refreshRate"])
+
+
+def current(o):
+    return next((m for m in o["modes"] if m["id"] == o["currentModeId"]), None)
+
+
+def native_size(o):
+    """The panel's own resolution -- resolution only, not the whole mode.
+
+    preferredModes carries the EDID-preferred mode, but on a 144Hz monitor that
+    is often 1920x1080@60, so restoring the preferred *mode* would quietly cost
+    84Hz. Take only the resolution; pick the refresh rate separately.
+    """
+    by_id = {m["id"]: m for m in o["modes"]}
+    pref = next((by_id[i] for i in (o.get("preferredModes") or []) if i in by_id), None)
+    if pref:
+        return (pref["size"]["width"], pref["size"]["height"])
+    return max(
+        ((m["size"]["width"], m["size"]["height"]) for m in o["modes"]),
+        key=lambda wh: wh[0] * wh[1],
+    )
+
+
+def common_mode(outs):
+    """Highest resolution every output supports natively, or None.
+
+    Mirroring scales the source framebuffer into each replica's mode, so
+    cloning a 1920x1200 panel onto 1920x1080 monitors is both downscaled and
+    aspect-squashed -- visibly soft. Putting every output on one shared
+    resolution first makes the replicas pixel-for-pixel.
+    """
+    sizes = [{(m["size"]["width"], m["size"]["height"]) for m in o["modes"]} for o in outs]
+    shared = set.intersection(*sizes) if sizes else set()
+    return max(shared, key=lambda wh: wh[0] * wh[1]) if shared else None
+
+
+# --- preferences ------------------------------------------------------------
+
+def prefs():
+    try:
+        with open(PREFS) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_prefs(data):
+    os.makedirs(os.path.dirname(PREFS), exist_ok=True)
+    tmp = PREFS + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, PREFS)
+
+
+def remember_primary(outs):
+    """Carry the primary across layout changes instead of clobbering it.
+
+    KDE marks the primary output with priority 1. Whatever set it last -- this
+    tool or System Settings -- is what the next layout inherits.
+    """
+    data = prefs()
+    primary = next(
+        (o["uuid"] for o in outs if o.get("enabled") and o.get("priority") == 1), None
+    )
+    if not primary:
+        return data.get("primary_uuid")
+    if data.get("primary_uuid") != primary:
+        data["primary_uuid"] = primary
+        save_prefs(data)
+    return primary
+
+
+# --- planning ---------------------------------------------------------------
+
+def tile(active, off, primary):
+    """Place `active` left-to-right from x=0 and disable `off`.
+
+    Positions follow the physical arrangement; priority is assigned separately
+    so the preferred primary keeps priority 1 wherever it sits.
+    """
+    order = sorted(range(len(active)), key=lambda i: active[i]["uuid"] != primary)
+    prio = {active[i]["name"]: n + 1 for n, i in enumerate(order)}
+
+    ops, x = [], 0
+    for o in active:
+        wh = native_size(o)
+        now = current(o)
+        ops += [f"output.{o['name']}.enable", f"output.{o['name']}.mirror.none"]
+        # Undo the shared resolution clone forces, but otherwise leave the mode
+        # alone so a refresh rate chosen in System Settings survives.
+        if not now or (now["size"]["width"], now["size"]["height"]) != wh:
+            ops.append(
+                f"output.{o['name']}.mode.{wh[0]}x{wh[1]}@{round(fastest(o, wh)['refreshRate'])}"
+            )
+        ops += [
+            f"output.{o['name']}.position.{x},0",
+            f"output.{o['name']}.priority.{prio[o['name']]}",
+        ]
+        x += wh[0]
+    return ops + [f"output.{o['name']}.disable" for o in off]
+
+
+def plan(mode, internal, external, primary):
+    if mode == "all":
+        return tile(external + internal, [], primary)
+    if mode == "external":
+        return tile(external, internal, primary)
+    if mode == "internal":
+        return tile(internal, external, primary)
+    if mode == "extend-left":
+        return tile(external + internal, [], primary)
+    if mode == "extend-right":
+        return tile(internal + external, [], primary)
+    if mode == "clone":
+        every = external + internal
+        # Prefer an external as the source: the monitors usually share a
+        # resolution the odd-sized laptop panel does not.
+        src = next((o for o in every if o["uuid"] == primary), every[0])
+        rest = [o for o in every if o is not src]
+
+        ops = []
+        wh = common_mode(every)
+        if wh:
+            for o in every:
+                ops.append(
+                    f"output.{o['name']}.mode.{wh[0]}x{wh[1]}@{round(fastest(o, wh)['refreshRate'])}"
+                )
+        ops += [
+            f"output.{src['name']}.enable",
+            f"output.{src['name']}.mirror.none",
+            f"output.{src['name']}.position.0,0",
+            f"output.{src['name']}.priority.1",
+        ]
+        for o in rest:
+            ops += [f"output.{o['name']}.enable", f"output.{o['name']}.mirror.{src['name']}"]
+        return ops
+    die(f"unknown layout: {mode}")
+
+
+def apply(mode, primary=None):
+    outs = outputs()
+    if not outs:
+        die("no connected outputs")
+    internal, external = split(outs)
+
+    if primary:
+        data = prefs()
+        data["primary_uuid"] = primary
+        save_prefs(data)
+    else:
+        primary = remember_primary(outs)
+
+    # Never apply a layout that would leave nothing enabled -- e.g. "internal"
+    # on a desktop, or any external layout while a KVM is switched away.
+    if mode != "all" and mode not in usable_modes(internal, external):
+        mode = default_mode(internal, external)
+
+    kscreen(*plan(mode, internal, external, primary))
+    print(f"display-layout: {mode}", flush=True)
+
+
+# --- chooser ----------------------------------------------------------------
+
+def labels(internal, external):
+    ext = ", ".join(o["name"] for o in external) or "none"
+    lap = ", ".join(o["name"] for o in internal) or "none"
+    wh = common_mode(internal + external)
+    return {
+        "external": f"External monitors only ({ext})",
+        "internal": f"Laptop screen only ({lap})",
+        "clone": f"Mirror all screens ({wh[0]}x{wh[1]})" if wh else "Mirror all screens",
+        "extend-left": f"Extend — {lap} on the right",
+        "extend-right": f"Extend — {lap} on the left",
+    }
+
+
+def ask_kdialog(modes, text, now):
+    """Fallback chooser when qml6 or the QML file is unavailable."""
+    if not shutil.which("kdialog"):
+        die("need either qml6 (with Plasma QML components) or kdialog for --menu")
+    argv = ["kdialog", "--title", "Display layout", "--radiolist", "Switch display to:"]
+    for m in modes:
+        argv += [m, text[m], "on" if m == now else "off"]
+    done = subprocess.run(argv, capture_output=True, text=True, timeout=300)
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def ask_qml(modes, text, now):
+    path = qml_path()
+    if not path or not shutil.which("qml6"):
+        return ask_kdialog(modes, text, now)
+
+    actions = [{"icon": ICONS[m], "label": text[m]} for m in modes]
+    with open(path) as f:
+        src = f.read()
+    src = src.replace("__ACTIONS__", json.dumps(actions))
+    src = src.replace("__CURRENT__", str(modes.index(now) if now in modes else 0))
+
+    run = os.path.join(
+        os.environ.get("XDG_RUNTIME_DIR", "/tmp"), f"display-osd.{os.getpid()}.qml"
+    )
+    try:
+        with open(run, "w") as f:
+            f.write(src)
+        code = subprocess.run(["qml6", run], timeout=300).returncode
+    finally:
+        try:
+            os.unlink(run)
+        except OSError:
+            pass
+    # The QML reports its choice as exit code 10 + index; 0 means cancelled.
+    return modes[code - 10] if 10 <= code < 10 + len(modes) else None
+
+
+def menu():
+    internal, external = split(outputs())
+    modes = list(usable_modes(internal, external))
+    if len(modes) < 2:
+        die("only one layout is possible with the currently connected displays")
+    chosen = ask_qml(modes, labels(internal, external), current_mode(internal, external))
+    if chosen:
+        apply(chosen)
+
+
+# --- entry point ------------------------------------------------------------
+
+USAGE = f"""display-layout {VERSION} -- display layout switcher for Plasma 6 / Wayland
+
+usage: display-layout [command]
+
+  --menu             show the on-screen chooser (bind this to Fn+F7)
+  cycle              step through extend-left -> external -> internal
+  external           external monitors only
+  internal           laptop panel only
+  clone              mirror every screen at a shared resolution
+  extend-left        extend, panel to the right of the monitors
+  extend-right       extend, panel to the left of the monitors
+  all                enable every connected output (used by the hotplug guard)
+  --set-primary OUT  make OUT primary and remember it (name or uuid)
+  --list             show connected outputs
+  --version
+"""
+
+
+def show_list():
+    outs = outputs()
+    internal, external = split(outs)
+    pref = prefs().get("primary_uuid")
+    for o in outs:
+        m = current(o)
+        res = f"{m['size']['width']}x{m['size']['height']}@{m['refreshRate']:.0f}" if m else "?"
+        tags = []
+        if o in internal:
+            tags.append("internal")
+        if o["uuid"] == pref:
+            tags.append("primary")
+        if not o["enabled"]:
+            tags.append("disabled")
+        print(f"{o['name']:<10} {res:<16} {o['uuid']}  {' '.join(tags)}")
+    print(f"\ncurrent layout: {current_mode(internal, external)}")
+    print(f"available:      {', '.join(usable_modes(internal, external))}")
+
+
+def main():
+    arg = sys.argv[1] if len(sys.argv) > 1 else "cycle"
+
+    if arg in ("-h", "--help"):
+        print(USAGE)
+        return
+    if arg == "--version":
+        print(VERSION)
+        return
+    if arg == "--list":
+        return show_list()
+    if arg == "--menu":
+        return menu()
+    if arg == "--set-primary":
+        if len(sys.argv) < 3:
+            die("usage: --set-primary <output-name-or-uuid>")
+        outs = outputs()
+        want = sys.argv[2]
+        uuid = next((o["uuid"] for o in outs if want in (o["name"], o["uuid"])), None)
+        if not uuid:
+            die(f"no such output: {want} (have {', '.join(o['name'] for o in outs)})")
+        return apply(current_mode(*split(outs)), primary=uuid)
+    if arg == "cycle":
+        internal, external = split(outputs())
+        allowed = [m for m in CYCLE if m in usable_modes(internal, external)]
+        if not allowed:
+            return apply(default_mode(internal, external))
+        now = current_mode(internal, external)
+        i = allowed.index(now) + 1 if now in allowed else 0
+        return apply(allowed[i % len(allowed)])
+    if arg in MODES or arg == "all":
+        return apply(arg)
+
+    print(USAGE)
+    die(f"unknown command: {arg}")
+
+
+if __name__ == "__main__":
+    main()

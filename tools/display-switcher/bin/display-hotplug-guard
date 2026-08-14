@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Re-enable a display if a hotplug leaves every output disabled.
+
+Unplugging a dock or switching a KVM while in "external monitors only" removes
+the only enabled outputs. KWin normally generates a config for the new
+connector set and enables what is left, but it does not always have a stored
+setup for the resulting combination -- this is the backstop for when it does
+not.
+
+It polls /sys/class/drm/*/status rather than subscribing to udev: `udevadm
+monitor --udev` could not be shown to deliver events reliably without root, and
+a handful of small sysfs reads every couple of seconds is cheap and easy to
+verify with --check.
+
+Connector names are deliberately not trusted -- re-enumerating an MST chain
+renames DP-7/DP-8 to DP-9/DP-10 for the same monitors -- so only the *set* of
+connected names is compared, purely to notice that something changed.
+
+Licensed GPL-2.0-or-later. See README.md.
+"""
+
+import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+POLL = 2.0  # seconds between sysfs reads
+SETTLE = 3.0  # give the compositor time to react before second-guessing it
+
+LAYOUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "display-layout")
+
+
+def connected():
+    found = set()
+    for path in glob.glob("/sys/class/drm/card*-*/status"):
+        try:
+            with open(path) as f:
+                if f.read().strip() == "connected":
+                    found.add(path.split("/")[-2].split("-", 1)[1])
+        except OSError:
+            pass
+    return found
+
+
+def state():
+    """(connected outputs, enabled ones) as the compositor sees them."""
+    raw = subprocess.run(
+        ["kscreen-doctor", "-j"], capture_output=True, text=True, timeout=20, check=True
+    ).stdout
+    outs = [o for o in json.loads(raw)["outputs"] if o.get("connected")]
+    return outs, [o for o in outs if o.get("enabled")]
+
+
+def rescue():
+    outs, on = state()
+    if not outs or on:
+        return False
+    names = ", ".join(o["name"] for o in outs)
+    print(f"guard: {len(outs)} connected ({names}), none enabled -> re-enabling", flush=True)
+    subprocess.run([LAYOUT, "all"], timeout=30)
+    return True
+
+
+def main():
+    if not shutil.which("kscreen-doctor"):
+        sys.exit("guard: kscreen-doctor not found")
+    if not os.access(LAYOUT, os.X_OK):
+        sys.exit(f"guard: {LAYOUT} is missing or not executable")
+
+    if "--check" in sys.argv:
+        outs, on = state()
+        print(f"connectors:   {sorted(connected())}")
+        print(f"outputs:      {[(o['name'], o['enabled']) for o in outs]}")
+        print(f"would rescue: {bool(outs and not on)}")
+        return
+
+    was = connected()
+    print(f"guard: watching {sorted(was)}", flush=True)
+    while True:
+        time.sleep(POLL)
+        try:
+            now = connected()
+            if now == was:
+                continue
+            print(f"guard: connectors changed {sorted(was)} -> {sorted(now)}", flush=True)
+            was = now
+            time.sleep(SETTLE)
+            if not rescue():
+                print("guard: a display is already enabled, nothing to do", flush=True)
+        except Exception as exc:  # never let a transient error kill the guard
+            print(f"guard: {exc}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
