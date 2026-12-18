@@ -171,6 +171,13 @@ if cur_pages:
         if max(abs(a - b) for a, b in zip(s["card"], [0, 0, s["sw"], s["sh"]])) > TOL * 2:
             probs.append(f"closed: card {s['card']} is not the full screen")
     check("card: full screen closed, holds the grid open", not probs and opened, "; ".join(probs))
+    # The thumbnail strip takes ~11% of the height; without it the card moves up.
+    if opened:
+        top = opened[-1]["card"][1] / opened[-1]["sh"]
+        if scenario == "nostrip":
+            check("nostrip: card moves up into the strip's space", top < 0.2, f"card top at {top:.0%} of the height")
+        else:
+            check("strip shown: card sits below it", top >= 0.2, f"card top at {top:.0%} of the height")
 
 # 5. Neighbouring workspaces peek in at the screen edges while open.
 rows = [s for s in phase(pages, "open", open_end) if s["f"] == 1]

@@ -4,6 +4,8 @@ A GNOME-style overview for KWin 6. Press **Super**.
 
 - The background is the wallpaper, **blurred but not darkened**.
 - A strip of live workspace thumbnails sits at the top; click one to switch.
+  It is optional: *System Settings → Desktop Effects → GNOME-style Overview →
+  configure*, "Show workspace thumbnails at the top".
 - Each workspace is a rounded card showing its own wallpaper, side by side in a
   row. The neighbouring workspaces peek in from the screen edges. Switching
   (←/→, mouse wheel, clicking a thumbnail or neighbour) scrolls the row.
@@ -56,7 +58,7 @@ Konsole and Dolphin in it, drives the overview over D-Bus and checks per-frame
 window geometry the effect logs when `[Effect-gnomeoverview] DebugLog=true`:
 
 ```
-$ test/govtest.sh            # all scenarios; or: stack | switch | doubletap | afterswitch
+$ test/govtest.sh            # all scenarios; or: stack | switch | doubletap | afterswitch | nostrip
 === scenario: switch
   PASS  close: lands on real geometry  -- worst 'Home — Dolphin' off by 0.0px
   PASS  open: smooth, no overshoot

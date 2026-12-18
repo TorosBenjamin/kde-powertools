@@ -17,6 +17,8 @@ FocusScope {
     // The ONLY animation driver: 0 = closed (windows at real positions), 1 = open.
     readonly property real f: effect.partialActivationFactor
 
+    // Workspace thumbnails at the top: optional (Desktop Effects > configure).
+    readonly property bool showStrip: effect.configuration.ShowWorkspaceStrip !== false
     readonly property real stripHeight: Math.round(height * 0.11)
     readonly property bool searching: searchField.text.length > 0
 
@@ -106,6 +108,7 @@ FocusScope {
         transform: Translate { y: -(1 - container.f) * (strip.height + Kirigami.Units.gridUnit * 2) }
         spacing: Kirigami.Units.gridUnit
         opacity: container.f
+        visible: container.showStrip
 
         Repeater {
             model: KWinComponents.VirtualDesktopModel {}
@@ -122,12 +125,24 @@ FocusScope {
     Kirigami.SearchField {
         id: searchField
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: strip.bottom
-        anchors.topMargin: Kirigami.Units.gridUnit * 1.25
+        // Without the strip, take its place at the top of the screen.
+        y: container.showStrip ? strip.y + strip.height + Kirigami.Units.gridUnit * 1.25
+                               : Kirigami.Units.gridUnit * 1.5
         width: Math.min(Kirigami.Units.gridUnit * 24, parent.width / 3)
-        transform: Translate { y: -(1 - container.f) * (strip.height + Kirigami.Units.gridUnit * 2) }
+        transform: Translate { y: -(1 - container.f) * (searchField.y + searchField.height + Kirigami.Units.gridUnit) }
         opacity: container.f
         placeholderText: "Type to search"
+
+        // Same look as the result list: translucent and rounded, no frame.
+        topPadding: Kirigami.Units.largeSpacing
+        bottomPadding: Kirigami.Units.largeSpacing
+        background: Rectangle {
+            radius: Kirigami.Units.cornerRadius * 3
+            color: Qt.alpha(Kirigami.Theme.backgroundColor, searchField.activeFocus ? 0.85 : 0.6)
+            border.width: searchField.activeFocus ? 2 : 0
+            border.color: Kirigami.Theme.highlightColor
+            Behavior on color { ColorAnimation { duration: Kirigami.Units.shortDuration } }
+        }
         focusSequence: ""
 
         Keys.priority: Keys.BeforeItem
