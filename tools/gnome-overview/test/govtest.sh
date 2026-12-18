@@ -7,6 +7,7 @@
 #              doubletap - open and close back to back (regression: stuck open)
 #              afterswitch - Super pressed right after a Super+N workspace switch
 #              nostrip - workspace thumbnails turned off (ShowWorkspaceStrip=false)
+#              modes - Super / Super+A transitions
 # env: SLOW=n  animation slow-down factor (default 3, more samples per animation)
 #      SHOTS=1 also save a screenshot when the overview is open (for looks only)
 #
@@ -17,7 +18,7 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 EFFECT="$HERE/../effect/gnomeoverview"
 SLOW=${SLOW:-3}
-SCENARIOS=("$@"); [ ${#SCENARIOS[@]} -eq 0 ] && SCENARIOS=(stack switch doubletap afterswitch nostrip)
+SCENARIOS=("$@"); [ ${#SCENARIOS[@]} -eq 0 ] && SCENARIOS=(stack switch doubletap afterswitch nostrip modes)
 OUTROOT=${GOVTEST_OUT:-${TMPDIR:-/tmp}/govtest}
 
 kpackagetool6 --type KWin/Effect --upgrade "$EFFECT" >/dev/null 2>&1 \
@@ -41,6 +42,7 @@ for sc in "${SCENARIOS[@]}"; do
     doubletap) PREP="$HERE/prep-maximized.js"; MID="$HERE/mid-doubletap.js" ;;
     afterswitch) PREP="$HERE/prep-neighbours.js"; MID="" ;;
     nostrip) PREP="$HERE/prep-neighbours.js"; MID="" ;;
+    modes) PREP="$HERE/prep-maximized.js"; MID="" ;;
     *) echo "unknown scenario $sc"; overall=1; continue ;;
   esac
 
@@ -55,7 +57,7 @@ for sc in "${SCENARIOS[@]}"; do
         --method org.kde.kwin.Scripting.start >/dev/null
     }
     inv() { timeout 5 gdbus call --session --dest org.kde.kglobalaccel --object-path /component/kwin \
-              --method org.kde.kglobalaccel.Component.invokeShortcut GnomeOverview >/dev/null; }
+              --method org.kde.kglobalaccel.Component.invokeShortcut "${1:-GnomeOverview}" >/dev/null; }
 
     QT_FORCE_STDERR_LOGGING=1 kwin_wayland --width 1280 --height 720 --socket wl-nest >"$OUT/kwin.log" 2>&1 &
     KW=$!
@@ -69,7 +71,18 @@ for sc in "${SCENARIOS[@]}"; do
     sleep 3
     runjs "$PREP" prep; sleep 1.5
 
-    if [ "$SC" = afterswitch ]; then
+    if [ "$SC" = modes ]; then
+      # Super+A (open apps), Super (close), Super (open workspaces),
+      # Super+A (switch to apps), Super+A (close).
+      mark open
+      inv GnomeOverviewApps; sleep 1.5
+      inv GnomeOverview;     sleep 1.5
+      inv GnomeOverview;     sleep 1.5
+      inv GnomeOverviewApps; sleep 1.5
+      mark close
+      inv GnomeOverviewApps; sleep 3
+      mark end
+    elif [ "$SC" = afterswitch ]; then
       # Super+1-style switch, then press Super while the slide still runs.
       timeout 5 gdbus call --session --dest org.kde.kglobalaccel --object-path /component/kwin \
         --method org.kde.kglobalaccel.Component.invokeShortcut "Switch to Desktop 2" >/dev/null

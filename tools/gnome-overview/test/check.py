@@ -75,6 +75,12 @@ cur_at_close = next((s["cur"] for s in wins if s["t"] >= marks["close"]), None)
 late = [s for s in wins if s["t"] > marks["end"] - 1000]
 check("ends closed (hidden after close)", not late,
       f"{len(late)} samples after close, last f={late[-1]['f']} open={late[-1]['open']}" if late else "")
+if scenario == "modes":
+    states = [("closed" if not s["open"] else s["mode"]) for s in samples
+              if s["k"] == "ev" and s["ev"] == "state"]
+    want = ["apps", "closed", "workspaces", "apps", "closed"]
+    check("modes: Super / Super+A transitions", states == want, f"got {states}, want {want}")
+
 if scenario == "afterswitch":
     opened = [s for s in wins if marks["open"] <= s["t"] < marks["close"] and s["f"] == 1]
     evs = [s["ev"] for s in samples if s["k"] == "ev"]

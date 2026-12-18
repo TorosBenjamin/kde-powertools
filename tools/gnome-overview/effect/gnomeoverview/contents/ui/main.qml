@@ -11,6 +11,9 @@ KWinComponents.SceneEffect {
     id: effect
 
     property bool activated: false
+    // What the overview shows: "workspaces" (Super) or "apps" (Super+A).
+    // Typing shows search on top of either; clearing it returns to this mode.
+    property string mode: "workspaces"
     readonly property int animationDuration: Math.round(Kirigami.Units.longDuration * 1.5)
 
     // --- WindowHeap contract -------------------------------------------------
@@ -49,6 +52,13 @@ KWinComponents.SceneEffect {
         onActivated: effect.toggle()
     }
 
+    KWinComponents.ShortcutHandler {
+        name: "GnomeOverviewApps"
+        text: "Toggle GNOME-style App Grid"
+        sequence: "Meta+A"
+        onActivated: effect.toggleApps()
+    }
+
     // Hide once the close animation has actually reached 0, so its last frame
     // (windows exactly at their real positions) is always shown. The timer is
     // only a safety net in case the animation is skipped.
@@ -67,7 +77,32 @@ KWinComponents.SceneEffect {
     }
 
     function toggle() {
-        activated ? deactivate() : activate();
+        if (activated) {
+            deactivate();
+        } else {
+            mode = "workspaces";
+            activate();
+        }
+        govState();
+    }
+
+    function toggleApps() {
+        if (!activated) {
+            mode = "apps";
+            activate();
+        } else if (mode === "apps") {
+            deactivate();
+        } else {
+            mode = "apps";
+        }
+        govState();
+    }
+
+    function govState() {
+        if (debugLog) {
+            console.log("GOV " + JSON.stringify({ k: "ev", ev: "state", t: Date.now(),
+                open: activated, mode: mode }));
+        }
     }
 
     function govEvent(name) {
