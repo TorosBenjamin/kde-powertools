@@ -1,0 +1,11 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Id": "dynamicworkspaces",
+        "Name": "Dynamic Workspaces",
+        "Description": "GNOME-style workspaces: always one empty workspace at the end, empty ones are removed when you leave them",
+        "License": "GPL-2.0-or-later",
+        "Version": "1.0"
+    },
+    "X-Plasma-API": "javascript"
+}

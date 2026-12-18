@@ -11,6 +11,9 @@ this layout, so you can install just the one you need.
 | Tool | What it fixes |
 |---|---|
 | [`display-switcher`](tools/display-switcher) | The display-layout chooser (Fn+F7 / Meta+P) silently does nothing when more than two displays are connected. Adds sharp mirroring, a remembered primary monitor, and a hotplug guard. |
+| [`gnome-overview`](tools/gnome-overview) | Plasma's Overview darkens the background (hard-coded). A GNOME-style overview on Super: blurred wallpaper, workspace strip, side-by-side workspaces with drag-and-drop, type-to-search. |
+| [`dynamic-workspaces`](tools/dynamic-workspaces) | KWin has a fixed number of desktops. GNOME-style dynamic workspaces: always one empty at the end, empty ones disappear. Optional Super+1..9 bindings. |
+| [`super-scroll`](tools/super-scroll) | KWin's modifier+wheel option drags the window along. Super+scroll switches workspace; Super+Shift+scroll takes the active window with you. |
 
 ## Install
 
@@ -25,6 +28,9 @@ cd kde-powertools/tools/display-switcher
 See the tool's own README for requirements and usage.
 
 ## Why these exist
+
+The last three together give Plasma a GNOME-like workspace workflow while
+keeping KDE's apps.
 
 These started as fixes for a real setup — a Lenovo Yoga on CachyOS, driving two
 monitors through a USB-C KVM — where several things that work fine with a

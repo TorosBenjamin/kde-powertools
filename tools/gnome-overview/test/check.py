@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Assertions over the gnomeoverview debug log ("GOV {json}" lines).
+
+usage: check.py OUTDIR SCENARIO
+OUTDIR holds kwin.log (effect log) and marks ("<epoch ms> <name>" per line).
+Prints one PASS/FAIL line per check; exit status 1 if any check fails.
+"""
+import json
+import sys
+from collections import defaultdict
+
+TOL = 1.5  # px
+
+out, scenario = sys.argv[1], sys.argv[2]
+
+samples = []
+for line in open(f"{out}/kwin.log", errors="replace"):
+    i = line.find("GOV {")
+    if i >= 0:
+        try:
+            samples.append(json.loads(line[i + 4:]))
+        except json.JSONDecodeError:
+            pass
+marks = {}
+for line in open(f"{out}/marks"):
+    t, name = line.split()
+    marks[name] = int(t)
+
+wins = [s for s in samples if s["k"] == "win"]
+pages = [s for s in samples if s["k"] == "page"]
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append(ok)
+    print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"  -- {detail}" if detail else ""))
+
+
+def phase(rows, start, end):
+    return [s for s in rows if marks[start] <= s["t"] < marks[end]]
+
+
+def by_window(rows, page=None):
+    d = defaultdict(list)
+    for s in rows:
+        if page is None or s["page"] == page:
+            d[(s["id"], s["cap"])].append(s)
+    return d
+
+
+def monotonic_violations(series):
+    """Worst step against the overall direction, and worst overshoot past the
+    endpoints, for a sequence of numbers (px)."""
+    if len(series) < 2:
+        return 0.0, 0.0
+    first, last = series[0], series[-1]
+    sign = 1 if last >= first else -1
+    back = max([0.0] + [-(b - a) * sign for a, b in zip(series, series[1:])])
+    lo, hi = min(first, last), max(first, last)
+    over = max([0.0] + [max(lo - v, v - hi) for v in series])
+    return back, over
+
+
+if not wins and scenario not in ("doubletap", "afterswitch"):
+    check("log has samples", False, "no GOV lines (effect failed to load or DebugLog off?)")
+    sys.exit(1)
+check("log has samples", True, f"{len(wins)} window samples, {len(pages)} page samples")
+
+close_start = "close"
+open_end = "switch" if "switch" in marks else "close"
+cur_at_close = next((s["cur"] for s in wins if s["t"] >= marks["close"]), None)
+
+# 0. After closing, the overview is really gone (no more frames being drawn).
+# (every scenario leaves >= 3 s between "close" and "end"; animations are < 1.5 s)
+late = [s for s in wins if s["t"] > marks["end"] - 1000]
+check("ends closed (hidden after close)", not late,
+      f"{len(late)} samples after close, last f={late[-1]['f']} open={late[-1]['open']}" if late else "")
+if scenario == "afterswitch":
+    opened = [s for s in wins if marks["open"] <= s["t"] < marks["close"] and s["f"] == 1]
+    evs = [s["ev"] for s in samples if s["k"] == "ev"]
+    check("afterswitch: Super opens the overview", bool(opened), f"{evs.count('retry-start')} start retries while the slide ran, {len(opened)} fully-open samples")
+    sys.exit(0 if all(results) else 1)
+if scenario == "doubletap":
+    evs = [s["ev"] for s in samples if s["k"] == "ev"]
+    check("doubletap: both toggles arrived", evs[:2] == ["activate", "deactivate"], f"events {evs}")
+    deact = next((s["t"] for s in samples if s["k"] == "ev" and s["ev"] == "deactivate"), None)
+    opened = [s["f"] for s in wins if deact is not None and s["t"] >= deact]
+    check("doubletap: never opens after being closed", max(opened, default=0) <= 0.05,
+          f"opened to f={max(opened):.2f} after the close request" if opened else "")
+    sys.exit(0 if all(results) else 1)
+
+# 1. Closing ends exactly on the real window geometry.
+finals = [s for s in wins if s["tag"] == "final" and s["page"] == s["cur"]]
+if not finals:
+    check("close: lands on real geometry", False, "no 'final' samples logged")
+else:
+    worst = max(finals, key=lambda s: max(abs(s["x"] - s["rx"]), abs(s["y"] - s["ry"]),
+                                          abs(s["w"] - s["rw"]), abs(s["h"] - s["rh"])))
+    err = max(abs(worst["x"] - worst["rx"]), abs(worst["y"] - worst["ry"]),
+              abs(worst["w"] - worst["rw"]), abs(worst["h"] - worst["rh"]))
+    check("close: lands on real geometry", err <= TOL,
+          f"worst {worst['cap']!r} off by {err:.1f}px "
+          f"(drawn {worst['x']},{worst['y']} {worst['w']}x{worst['h']} vs real "
+          f"{worst['rx']},{worst['ry']} {worst['rw']}x{worst['rh']})")
+
+# 2. Open and close animations move each window steadily, without overshoot.
+for ph, (a, b) in {"open": ("open", open_end), "close": ("close", "end")}.items():
+    rows = phase(wins, a, b)
+    page = cur_at_close if ph == "close" else (rows[0]["cur"] if rows else None)
+    worst = (0.0, 0.0, "")
+    for (wid, cap), ser in by_window(rows, page).items():
+        ser = [s for s in ser if s["tag"] in ("tick", "final")]
+        for dim in "xywh":
+            back, over = monotonic_violations([s[dim] for s in ser])
+            if max(back, over) > max(worst[0], worst[1]):
+                worst = (back, over, f"{cap!r}.{dim}")
+    ok = worst[0] <= TOL and worst[1] <= TOL
+    check(f"{ph}: smooth, no overshoot", ok,
+          f"worst {worst[2]} step-back {worst[0]:.1f}px, overshoot {worst[1]:.1f}px" if worst[2] else "")
+
+# 3. Overlapping windows are drawn in real stacking order.
+bad = []
+by_t = defaultdict(list)
+for s in phase(wins, "open", "end"):
+    by_t[(s["t"] // 16, s["page"])].append(s)
+for group in by_t.values():
+    for a in group:
+        for b in group:
+            if a["id"] >= b["id"]:
+                continue
+            overlap = (a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"] and
+                       a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"])
+            # Equal z is a bug too: Qt then falls back to creation order.
+            if overlap and (a["z"] - b["z"]) * (a["so"] - b["so"]) <= 0:
+                bad.append((a["cap"], b["cap"]))
+check("stacking order matches real order", not bad,
+      f"{len(bad)} overlapping pairs mis-ordered, e.g. {bad[0]}" if bad else "")
+
+# 4. Switching workspace slides windows sideways only.
+if "switch" in marks:
+    rows = phase(wins, "switch", "close")
+    worst = (0.0, "")
+    for (wid, cap), ser in by_window(rows).items():
+        for dim in "ywh":
+            vals = [s[dim] for s in ser]
+            spread = max(vals) - min(vals)
+            if spread > worst[0]:
+                worst = (spread, f"{cap!r}.{dim}")
+        back, over = monotonic_violations([s["x"] for s in ser])
+        if max(back, over) > worst[0]:
+            worst = (max(back, over), f"{cap!r}.x (non-monotonic)")
+    moved = any(max(s["x"] for s in ser) - min(s["x"] for s in ser) > 50
+                for ser in by_window(rows).values())
+    check("switch: windows slide sideways, no jumps", worst[0] <= TOL and moved,
+          (f"worst {worst[1]} varies {worst[0]:.1f}px" if worst[1] else "") +
+          ("" if moved else "  (nothing moved: slide didn't happen)"))
+
+# 6. Workspace card: full screen when closed, contains its window grid when open.
+cur_pages = [s for s in pages if s["page"] == s["cur"] and "card" in s]
+if cur_pages:
+    opened = [s for s in cur_pages if s["f"] == 1]
+    closing = [s for s in cur_pages if s["f"] < 0.02]
+    probs = []
+    for s in opened[-1:]:
+        cx, cy, cw, ch = s["card"]
+        if not (cx <= s["x"] and cy <= s["y"] and s["x"] + s["w"] <= cx + cw + TOL and s["y"] + s["h"] <= cy + ch + TOL):
+            probs.append(f"open: grid {s['x']},{s['y']} {s['w']}x{s['h']} not inside card {s['card']}")
+        if abs(cw / ch - s["sw"] / s["sh"]) > 0.01:
+            probs.append(f"open: card aspect {cw/ch:.3f} != screen {s['sw']/s['sh']:.3f}")
+    for s in closing[-1:]:
+        if max(abs(a - b) for a, b in zip(s["card"], [0, 0, s["sw"], s["sh"]])) > TOL * 2:
+            probs.append(f"closed: card {s['card']} is not the full screen")
+    check("card: full screen closed, holds the grid open", not probs and opened, "; ".join(probs))
+
+# 5. Neighbouring workspaces peek in at the screen edges while open.
+rows = [s for s in phase(pages, "open", open_end) if s["f"] == 1]
+if rows:
+    last_t = max(s["t"] for s in rows)
+    snap = {s["page"]: s for s in rows if s["t"] >= last_t - 40}
+    cur = next(iter(snap.values()))["cur"]
+    sw = next(iter(snap.values()))["sw"]
+    problems, seen = [], 0
+    for n in (cur - 1, cur + 1):
+        if n in snap:
+            p = snap[n]
+            visible = max(0.0, min(p["x"] + p["w"], sw) - max(p["x"], 0.0))
+            seen += 1
+            if not (0 < visible <= 0.2 * sw):
+                problems.append(f"page {n} shows {visible:.0f}px of {sw}")
+    if seen:
+        check("open: neighbour workspaces peek in", not problems, "; ".join(problems))
+    else:
+        print("  SKIP  open: neighbour workspaces peek in  -- no neighbouring workspace in this scenario")
+
+sys.exit(0 if all(results) else 1)

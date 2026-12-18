@@ -1,0 +1,11 @@
+{
+    "KPlugin": {
+        "Category": "Workspace",
+        "Description": "Super+scroll switches workspace; Super+Shift+scroll takes the active window along.",
+        "EnabledByDefault": true,
+        "Id": "superscroll",
+        "Name": "Super+Scroll Workspaces",
+        "License": "GPL-2.0-or-later",
+        "Version": "1.0"
+    }
+}

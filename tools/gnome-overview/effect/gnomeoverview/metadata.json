@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "KWin/Effect",
+    "KPlugin": {
+        "Id": "gnomeoverview",
+        "Name": "GNOME-style Overview",
+        "Description": "GNOME-style overview: blurred (not darkened) background, workspace strip, side-by-side workspaces, type-to-search",
+        "Category": "Window Management",
+        "License": "GPL-2.0-or-later",
+        "Version": "1.0",
+        "EnabledByDefault": false
+    },
+    "X-KDE-Ordering": 60,
+    "X-Plasma-API": "declarativescript"
+}

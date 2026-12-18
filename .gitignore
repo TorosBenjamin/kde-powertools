@@ -1,2 +1,7 @@
 __pycache__/
 *.pyc
+
+# native builds (super-scroll)
+build/
+.built-for
+build.log
