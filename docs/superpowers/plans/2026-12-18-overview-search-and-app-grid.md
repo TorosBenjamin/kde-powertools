@@ -952,3 +952,16 @@ Verify with `shortcutKeys` that it returns `[([268435521, 0, 0, 0],)]`.
   - App grid → Task 2. Search → Task 3. Workspace fade/scale → Task 4. Super+A move-off → Task 5. Tests per scenario → Tasks 1–4.
   - Esc-from-search returning to the origin mode is existing behaviour (text cleared → `searching` false → `mode` unchanged) and is not automatically tested, because Esc can't be injected.
 - **Known limitation:** `appCategory` is the English string "Applications". On a non-English locale the app row stays empty and apps show as a normal card. This is acceptable for now and documented here.
+
+## Deviations found while executing (2026-12-18)
+
+- **Lazy, asynchronous loading.** `AppGrid` and `SearchView` are hosted in `Loader`s: the grid is created on Super+A (asynchronous) and search on the first keystroke. Creating 89 icons up front delayed every plain Super open by ~340 ms; with the loaders it is ~27 ms.
+- **No Row/Column positioners in lazily created views.** In views created after the overview opened, positioners never laid out. Every search section stacked at the top and the app row was 0 × 0, so layout is computed by hand. A new check, "search: app row is laid out", guards this.
+- **No page scaling in app/search modes.** Scaling a page that contains KWin's `WindowHeap` froze KWin. The pages only fade.
+- **Mutations adjusted.** "cellH × 2" became "cell height × 1.5". The card `y: 0` mutation (a Column ignores it) was replaced first by negative spacing, then by a negative `gap`.
+- **Harness changes.**
+  - `--virtual` backend: a windowed nested KWin stops getting frames when its window is hidden, which freezes all QML timers.
+  - Each shortcut press waits for the matching event in the log, because Plasma components in the bare session can block KWin for seconds on missing D-Bus services.
+  - "ends closed" is measured from the handled close, not from the request.
+  - A scenario whose session script did not complete is reported as FAIL.
+- **Still flaky (environment).** Individual scenarios occasionally fail when the bare nested session stalls, or when a title-less full-screen window on all desktops appears in it. Window logs now include `cls`/`wtype`/`allDesk` to identify that window next time.

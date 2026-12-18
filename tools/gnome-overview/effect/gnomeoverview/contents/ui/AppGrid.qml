@@ -20,7 +20,13 @@ Item {
         showRecentApps: false
         showRecentDocs: false
         showPowerSession: false
-        Component.onCompleted: refresh()
+        Component.onCompleted: {
+            const t0 = Date.now();
+            refresh();
+            if (effect.debugLog) {
+                console.log("GOV " + JSON.stringify({ k: "ev", ev: "apps-refresh", t: Date.now(), ms: Date.now() - t0 }));
+            }
+        }
     }
     readonly property var apps: root.count > 0 ? root.modelForRow(0) : null
     readonly property int count: apps ? apps.count : 0
@@ -133,17 +139,23 @@ Item {
         }
     }
 
-    Row {
+    // Page dots. Positioned by hand: Row/Column don't lay out in views created
+    // after the overview opened (see SearchView.qml).
+    Item {
+        readonly property real dot: Kirigami.Units.largeSpacing * 1.5
+        readonly property real step: dot + Kirigami.Units.largeSpacing
+        width: grid.pages * step - Kirigami.Units.largeSpacing
+        height: dot
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Kirigami.Units.largeSpacing
-        spacing: Kirigami.Units.largeSpacing
         visible: grid.pages > 1
         Repeater {
             model: grid.pages
             delegate: Rectangle {
                 required property int index
-                width: Kirigami.Units.largeSpacing * 1.5
+                x: index * parent.step
+                width: parent.dot
                 height: width
                 radius: width / 2
                 color: Qt.alpha(Kirigami.Theme.textColor, index === grid.page ? 0.9 : 0.35)
@@ -156,7 +168,9 @@ Item {
     Timer {
         interval: 500
         repeat: true
-        running: effect.debugLog && grid.visible
+        // Runs while the overview is up (not only while this view is visible),
+        // so a view that fails to appear is reported rather than just silent.
+        running: effect.debugLog && effect.visible
         onTriggered: {
             const r = grid.mapToItem(null, 0, 0, grid.width, grid.height);
             const cells = [];
@@ -167,7 +181,7 @@ Item {
                 }
             }
             console.log("GOV " + JSON.stringify({
-                k: "grid", t: Date.now(), open: effect.activated, count: grid.count,
+                k: "grid", t: Date.now(), open: effect.activated, shown: grid.parent.opacity > 0.01, count: grid.count,
                 perPage: grid.perPage, pages: grid.pages, page: grid.page,
                 w: grid.width, h: strip.height, sw: grid.Window.width, sh: grid.Window.height,
                 rect: [+r.x.toFixed(1), +r.y.toFixed(1), +r.width.toFixed(1), +r.height.toFixed(1)],

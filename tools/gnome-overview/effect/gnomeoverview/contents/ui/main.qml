@@ -129,6 +129,7 @@ KWinComponents.SceneEffect {
     // (another full-screen effect was running), retry until it's free.
     // The activated check guards a quick second toggle (double-tapping Super).
     function ensureStarted() {
+        govEvent("ensure-started views=" + liveViews);
         if (!activated) {
             return;
         }

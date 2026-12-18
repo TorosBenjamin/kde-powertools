@@ -29,6 +29,7 @@ for line in open(f"{out}/marks"):
 wins = [s for s in samples if s["k"] == "win"]
 pages = [s for s in samples if s["k"] == "page"]
 results = []
+WORKSPACE_SCENARIOS = {"stack", "switch", "doubletap", "afterswitch", "nostrip"}
 
 
 def check(name, ok, detail=""):
@@ -71,17 +72,30 @@ open_end = "switch" if "switch" in marks else "close"
 cur_at_close = next((s["cur"] for s in wins if s["t"] >= marks["close"]), None)
 
 # 0. After closing, the overview is really gone (no more frames being drawn).
-# (every scenario leaves >= 3 s between "close" and "end"; animations are < 1.5 s)
-late = [s for s in wins if s["t"] > marks["end"] - 1000]
-check("ends closed (hidden after close)", not late,
+# Measured from when KWin actually handled the last close request (D-Bus calls
+# into the nested session can be delayed by seconds), not from when the test
+# sent it. Close animations take < 1.5 s even slowed down.
+closes = [s["t"] for s in samples if s["k"] == "ev" and s["ev"] == "deactivate"]
+late = [s for s in wins if s["t"] > closes[-1] + 2500] if closes else []
+check("ends closed (hidden after close)", bool(closes) and not late,
+      "close request never handled" if not closes else
       f"{len(late)} samples after close, last f={late[-1]['f']} open={late[-1]['open']}" if late else "")
+if scenario in ("apps", "search"):
+    shown = [s for s in pages if s["t"] < marks["close"] and s["f"] == 1 and s.get("op", 1) > 0.01]
+    check(f"{scenario}: workspaces hidden", not shown, f"{len(shown)} visible page samples while open")
+
 if scenario == "search":
     ss = [s for s in samples if s["k"] == "search" and s["open"] and s["query"]]
+    # The view is created on the first keystroke; judge it once settled.
+    check("search: view visible while open", len(ss) >= 3 and all(s["shown"] for s in ss[-3:]),
+          f"last samples shown: {[s['shown'] for s in ss[-3:]]}")
     if not ss:
         check("search: results shown", False, "no search samples")
     else:
         s = ss[-1]
         check("search: Konsole is the first app", s["apps"][:1] == ["Konsole"], f"app row {s['apps']}")
+        check("search: app row is laid out", not s["apps"] or (s["appRow"][2] > 0 and s["appRow"][3] > 0),
+              f"app row rect {s['appRow']} for {len(s['apps'])} apps")
         boxes = [g["rect"] for g in s["groups"]] + ([s["appRow"]] if s["apps"] else [])
         overlaps = [(a, b) for i, a in enumerate(boxes) for b in boxes[i + 1:]
                     if a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]]
@@ -90,6 +104,8 @@ if scenario == "search":
 
 if scenario == "apps":
     grids = [s for s in samples if s["k"] == "grid" and s["open"]]
+    check("apps: grid visible while open", len(grids) >= 3 and all(s["shown"] for s in grids[-3:]),
+          f"last samples shown: {[s['shown'] for s in grids[-3:]]}")
     if not grids:
         check("apps: grid shown", False, "no grid samples")
     else:
@@ -124,7 +140,7 @@ if scenario == "afterswitch":
     check("afterswitch: Super opens the overview", bool(opened), f"{evs.count('retry-start')} start retries while the slide ran, {len(opened)} fully-open samples")
     sys.exit(0 if all(results) else 1)
 if scenario == "doubletap":
-    evs = [s["ev"] for s in samples if s["k"] == "ev"]
+    evs = [s["ev"] for s in samples if s["k"] == "ev" and s["ev"] in ("activate", "deactivate")]
     check("doubletap: both toggles arrived", evs[:2] == ["activate", "deactivate"], f"events {evs}")
     deact = next((s["t"] for s in samples if s["k"] == "ev" and s["ev"] == "deactivate"), None)
     opened = [s["f"] for s in wins if deact is not None and s["t"] >= deact]
@@ -148,6 +164,8 @@ else:
 
 # 2. Open and close animations move each window steadily, without overshoot.
 for ph, (a, b) in {"open": ("open", open_end), "close": ("close", "end")}.items():
+    if ph == "open" and scenario == "modes":
+        continue  # this phase opens and closes several times on purpose
     rows = phase(wins, a, b)
     page = cur_at_close if ph == "close" else (rows[0]["cur"] if rows else None)
     worst = (0.0, 0.0, "")
@@ -205,47 +223,49 @@ if "switch" in marks:
           ("" if moved else "  (nothing moved: slide didn't happen)"))
 
 # 6. Workspace card: full screen when closed, contains its window grid when open.
-cur_pages = [s for s in pages if s["page"] == s["cur"] and "card" in s]
-if cur_pages:
-    opened = [s for s in cur_pages if s["f"] == 1]
-    closing = [s for s in cur_pages if s["f"] < 0.02]
-    probs = []
-    for s in opened[-1:]:
-        cx, cy, cw, ch = s["card"]
-        if not (cx <= s["x"] and cy <= s["y"] and s["x"] + s["w"] <= cx + cw + TOL and s["y"] + s["h"] <= cy + ch + TOL):
-            probs.append(f"open: grid {s['x']},{s['y']} {s['w']}x{s['h']} not inside card {s['card']}")
-        if abs(cw / ch - s["sw"] / s["sh"]) > 0.01:
-            probs.append(f"open: card aspect {cw/ch:.3f} != screen {s['sw']/s['sh']:.3f}")
-    for s in closing[-1:]:
-        if max(abs(a - b) for a, b in zip(s["card"], [0, 0, s["sw"], s["sh"]])) > TOL * 2:
-            probs.append(f"closed: card {s['card']} is not the full screen")
-    check("card: full screen closed, holds the grid open", not probs and opened, "; ".join(probs))
-    # The thumbnail strip takes ~11% of the height; without it the card moves up.
-    if opened:
-        top = opened[-1]["card"][1] / opened[-1]["sh"]
-        if scenario == "nostrip":
-            check("nostrip: card moves up into the strip's space", top < 0.2, f"card top at {top:.0%} of the height")
-        else:
-            check("strip shown: card sits below it", top >= 0.2, f"card top at {top:.0%} of the height")
+if scenario in WORKSPACE_SCENARIOS:
+    cur_pages = [s for s in pages if s["page"] == s["cur"] and "card" in s]
+    if cur_pages:
+        opened = [s for s in cur_pages if s["f"] == 1]
+        closing = [s for s in cur_pages if s["f"] < 0.02]
+        probs = []
+        for s in opened[-1:]:
+            cx, cy, cw, ch = s["card"]
+            if not (cx <= s["x"] and cy <= s["y"] and s["x"] + s["w"] <= cx + cw + TOL and s["y"] + s["h"] <= cy + ch + TOL):
+                probs.append(f"open: grid {s['x']},{s['y']} {s['w']}x{s['h']} not inside card {s['card']}")
+            if abs(cw / ch - s["sw"] / s["sh"]) > 0.01:
+                probs.append(f"open: card aspect {cw/ch:.3f} != screen {s['sw']/s['sh']:.3f}")
+        for s in closing[-1:]:
+            if max(abs(a - b) for a, b in zip(s["card"], [0, 0, s["sw"], s["sh"]])) > TOL * 2:
+                probs.append(f"closed: card {s['card']} is not the full screen")
+        check("card: full screen closed, holds the grid open", not probs and opened, "; ".join(probs))
+        # The thumbnail strip takes ~11% of the height; without it the card moves up.
+        if opened:
+            top = opened[-1]["card"][1] / opened[-1]["sh"]
+            if scenario == "nostrip":
+                check("nostrip: card moves up into the strip's space", top < 0.2, f"card top at {top:.0%} of the height")
+            else:
+                check("strip shown: card sits below it", top >= 0.2, f"card top at {top:.0%} of the height")
 
 # 5. Neighbouring workspaces peek in at the screen edges while open.
-rows = [s for s in phase(pages, "open", open_end) if s["f"] == 1]
-if rows:
-    last_t = max(s["t"] for s in rows)
-    snap = {s["page"]: s for s in rows if s["t"] >= last_t - 40}
-    cur = next(iter(snap.values()))["cur"]
-    sw = next(iter(snap.values()))["sw"]
-    problems, seen = [], 0
-    for n in (cur - 1, cur + 1):
-        if n in snap:
-            p = snap[n]
-            visible = max(0.0, min(p["x"] + p["w"], sw) - max(p["x"], 0.0))
-            seen += 1
-            if not (0 < visible <= 0.2 * sw):
-                problems.append(f"page {n} shows {visible:.0f}px of {sw}")
-    if seen:
-        check("open: neighbour workspaces peek in", not problems, "; ".join(problems))
-    else:
-        print("  SKIP  open: neighbour workspaces peek in  -- no neighbouring workspace in this scenario")
+if scenario in WORKSPACE_SCENARIOS:
+    rows = [s for s in phase(pages, "open", open_end) if s["f"] == 1]
+    if rows:
+        last_t = max(s["t"] for s in rows)
+        snap = {s["page"]: s for s in rows if s["t"] >= last_t - 40}
+        cur = next(iter(snap.values()))["cur"]
+        sw = next(iter(snap.values()))["sw"]
+        problems, seen = [], 0
+        for n in (cur - 1, cur + 1):
+            if n in snap:
+                p = snap[n]
+                visible = max(0.0, min(p["x"] + p["w"], sw) - max(p["x"], 0.0))
+                seen += 1
+                if not (0 < visible <= 0.2 * sw):
+                    problems.append(f"page {n} shows {visible:.0f}px of {sw}")
+        if seen:
+            check("open: neighbour workspaces peek in", not problems, "; ".join(problems))
+        else:
+            print("  SKIP  open: neighbour workspaces peek in  -- no neighbouring workspace in this scenario")
 
 sys.exit(0 if all(results) else 1)

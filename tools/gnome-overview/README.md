@@ -10,6 +10,12 @@ A GNOME-style overview for KWin 6. Press **Super**.
   row. The neighbouring workspaces peek in from the screen edges. Switching
   (←/→, mouse wheel, clicking a thumbnail or neighbour) scrolls the row.
 - Drag a window onto a neighbouring workspace or a thumbnail to move it there.
+- **Super+A** opens the overview on an app grid: every application A–Z in
+  pages (scroll or ←/→ to page, click or Enter to launch). Super+A again or Esc
+  closes it; Super switches to the workspaces.
+- Search shows matching apps as large icons first, then results from other
+  sources (files, settings, windows…) in cards. Arrow keys move the
+  highlight, Enter runs it.
 - Just start typing to search (KRunner/Milou results). Enter runs the top hit.
 - Opening and closing animate every window between its real position and its
   place in the grid, and the panel fades back in on close.
@@ -48,7 +54,12 @@ A few KWin behaviours this effect has to work around, for the curious:
 ./uninstall.sh    # removes it and gives Super back to the launcher
 ```
 
-Requires Plasma 6 (tested on 6.8.4) and `milou` for search.
+Requires Plasma 6 (tested on 6.8.4), `milou` for search and Plasma's kicker
+module (part of plasma-workspace) for the app grid.
+
+If Plasma's Application Dashboard widget owns Meta+A, the effect's default
+binding is refused. Remove the widget or its shortcut, then set
+"Toggle GNOME-style App Grid" to Meta+A in System Settings → Shortcuts → KWin.
 
 ## Tests
 

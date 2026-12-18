@@ -60,8 +60,9 @@ What stays shared: blurred background, search field (always at the top), panel
 fade. What changes per mode:
 
 - **workspaces:** as today (strip, cards, window grids).
-- **search / apps:** workspace cards and the strip fade out and scale down
-  slightly. Window grids keep their layout and only fade, so closing from these
+- **search / apps:** workspace cards and the strip fade out. (Scaling them
+  down as well was dropped: scaling a page that contains KWin's `WindowHeap`
+  froze KWin.) Window grids keep their layout and only fade, so closing from these
   modes still animates windows back to their real positions correctly.
 
 Super+A moves off the Application Dashboard: the installer binds `Meta+A` to

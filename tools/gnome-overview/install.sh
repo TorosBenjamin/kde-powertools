@@ -21,6 +21,10 @@ kwriteconfig6 --file kwinrc --group Plugins --key gnomeoverviewEnabled true
 say "freeing the Super key from the application launcher"
 kwriteconfig6 --file kwinrc --group ModifierOnlyShortcuts --key Meta ""
 
+if grep -q 'org.kde.plasma.kickerdash' "${XDG_CONFIG_HOME:-$HOME/.config}/plasma-org.kde.plasma.desktop-appletsrc" 2>/dev/null; then
+    warn "an Application Dashboard widget is in your panel; if it uses Meta+A, Super+A won't reach the app grid (see README)"
+fi
+
 command -v qdbus6 >/dev/null && qdbus6 org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
 
 say "done"

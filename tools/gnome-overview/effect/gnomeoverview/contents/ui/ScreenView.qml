@@ -20,6 +20,9 @@ FocusScope {
     readonly property bool showStrip: effect.configuration.ShowWorkspaceStrip !== false
     readonly property real stripHeight: Math.round(height * 0.11)
     readonly property bool searching: searchField.text.length > 0
+    // Workspaces are hidden while the app grid or search is up, but always
+    // shown while closing, so windows still animate back to their places.
+    readonly property bool workspacesHidden: effect.activated && (searching || effect.mode !== "workspaces")
 
     // Fresh state every time the overview opens.
     Connections {
@@ -46,10 +49,16 @@ FocusScope {
     Keys.onPressed: event => {
         if (event.key === Qt.Key_Escape) {
             effect.deactivate();
-        } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
+        } else if (effect.mode === "apps" && container.appGrid && container.appGrid.navigate(event.key)) {
+            // arrows move through the app grid
+        } else if (effect.mode !== "apps" && (event.key === Qt.Key_Left || event.key === Qt.Key_Right)) {
             switchDesktop(event.key === Qt.Key_Left ? -1 : 1);
         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-            effect.deactivate();
+            if (effect.mode === "apps") {
+                if (container.appGrid) container.appGrid.launchCurrent();
+            } else {
+                effect.deactivate();
+            }
         } else if (event.text.length > 0 && event.text.trim().length > 0
                    && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
             // GNOME behaviour: just start typing to search.
@@ -84,7 +93,7 @@ FocusScope {
     // Mouse wheel switches workspace (one step per notch), like GNOME.
     WheelHandler {
         property real acc: 0
-        enabled: !container.searching
+        enabled: !container.workspacesHidden
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         onWheel: event => {
             acc += event.angleDelta.y !== 0 ? event.angleDelta.y : event.angleDelta.x;
@@ -109,7 +118,8 @@ FocusScope {
         y: Kirigami.Units.gridUnit * 1.5
         transform: Translate { y: -(1 - container.f) * (strip.height + Kirigami.Units.gridUnit * 2) }
         spacing: Kirigami.Units.gridUnit
-        opacity: container.f
+        opacity: container.workspacesHidden ? 0 : container.f
+        Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
         visible: container.showStrip
 
         Repeater {
@@ -159,46 +169,57 @@ FocusScope {
                 event.accepted = true;
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                 if (container.searching) {
-                    searchView.runCurrent();
+                    if (container.searchView) container.searchView.runCurrent();
                 }
                 event.accepted = true;
-            } else if (container.searching && searchView.navigate(event.key)) {
+            } else if (container.searching && container.searchView && container.searchView.navigate(event.key)) {
                 event.accepted = true;
             }
         }
     }
 
     // ---- App grid (Super+A) ----------------------------------------------------
-    AppGrid {
-        id: appGrid
+    // Created only once Super+A is used, and built asynchronously: 89 icons
+    // created synchronously stalled KWin for ~300 ms on every overview open.
+    readonly property var appGrid: appGridLoader.item
+    Loader {
+        id: appGridLoader
         x: Kirigami.Units.gridUnit * 2
         y: container.contentTop
         width: parent.width - Kirigami.Units.gridUnit * 4
         height: parent.height - y - Kirigami.Units.gridUnit
-        visible: opacity > 0
-        opacity: effect.activated && effect.mode === "apps" && !container.searching ? container.f : 0
+        active: effect.mode === "apps"
+        asynchronous: true
+        // Hidden by opacity only, never `visible: false`: Row/Column positioners
+        // skip layout while invisible and don't redo it when shown again, which
+        // left the search sections stacked and the app row 0 x 0.
+        opacity: status === Loader.Ready && effect.activated && effect.mode === "apps" && !container.searching
+                 ? container.f : 0
         Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
-        onActivated: effect.deactivate()
-        Connections {
-            target: effect
-            function onActivatedChanged() { if (effect.activated) appGrid.reset(); }
+        sourceComponent: AppGrid {
+            onActivated: effect.deactivate()
         }
     }
 
     readonly property real contentTop: searchField.y + searchField.height + Kirigami.Units.gridUnit * 1.5
 
     // ---- Search results (replace the windows / app grid while typing) --------
-    SearchView {
-        id: searchView
+    // Created on the first keystroke, so a plain Super press stays cheap.
+    readonly property var searchView: searchLoader.item
+    Loader {
+        id: searchLoader
         x: Kirigami.Units.gridUnit * 2
         y: container.contentTop
         width: parent.width - Kirigami.Units.gridUnit * 4
         height: parent.height - y - Kirigami.Units.gridUnit
-        query: searchField.text
-        visible: opacity > 0
+        active: container.searching || status === Loader.Ready
+        // Hidden by opacity only (see the app grid loader above).
         opacity: container.searching ? container.f : 0
         Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
-        onActivated: effect.deactivate()
+        sourceComponent: SearchView {
+            query: searchField.text
+            onActivated: effect.deactivate()
+        }
     }
 
     // ---- Workspaces: one window grid per workspace, side by side ------------
@@ -247,7 +268,7 @@ FocusScope {
             // Keep a window being dragged above the neighbouring pages.
             z: heap.dragActive ? 2 : 0
             visible: Math.abs(index - container.scroll) < 1.5 && opacity > 0
-            opacity: container.searching ? 0 : 1
+            opacity: container.workspacesHidden ? 0 : 1
             Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
 
             // The card's open-state rectangle (for input areas).
@@ -380,7 +401,7 @@ FocusScope {
                             k: "win", tag: tag, t: Date.now(),
                             f: +container.f.toFixed(4), scroll: +container.scroll.toFixed(4),
                             cur: container.currentIndex, open: effect.activated, page: page.index,
-                            id: String(window.internalId), cap: window.caption.slice(0, 24),
+                            id: String(window.internalId), cap: window.caption.slice(0, 24), cls: String(window.resourceClass), wtype: window.windowType, allDesk: window.onAllDesktops,
                             so: window.stackingOrder, z: z, hf: hoverFrameStyled,
                             x: +r.x.toFixed(1), y: +r.y.toFixed(1), w: +r.width.toFixed(1), h: +r.height.toFixed(1),
                             rx: window.x - window.output.geometry.x, ry: window.y - window.output.geometry.y,
@@ -426,7 +447,7 @@ FocusScope {
                         scroll: +container.scroll.toFixed(4), cur: container.currentIndex,
                         page: page.index, sw: container.width, sh: container.height,
                         x: +r.x.toFixed(1), y: +r.y.toFixed(1), w: +r.width.toFixed(1), h: +r.height.toFixed(1),
-                        count: heap.count,
+                        count: heap.count, op: +page.opacity.toFixed(3),
                         card: [card.mapToItem(container, 0, 0, card.width, card.height)].map(c =>
                             [+c.x.toFixed(1), +c.y.toFixed(1), +c.width.toFixed(1), +c.height.toFixed(1)])[0] }));
                 }
