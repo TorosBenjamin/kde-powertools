@@ -9,6 +9,7 @@
 #              nostrip - workspace thumbnails turned off (ShowWorkspaceStrip=false)
 #              modes - Super / Super+A transitions
 #              apps - Super+A app grid
+#              search - overview opened with the query 'konsole' typed
 # env: SLOW=n  animation slow-down factor (default 3, more samples per animation)
 #      SHOTS=1 also save a screenshot when the overview is open (for looks only)
 #
@@ -19,7 +20,7 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 EFFECT="$HERE/../effect/gnomeoverview"
 SLOW=${SLOW:-3}
-SCENARIOS=("$@"); [ ${#SCENARIOS[@]} -eq 0 ] && SCENARIOS=(stack switch doubletap afterswitch nostrip modes apps)
+SCENARIOS=("$@"); [ ${#SCENARIOS[@]} -eq 0 ] && SCENARIOS=(stack switch doubletap afterswitch nostrip modes apps search)
 OUTROOT=${GOVTEST_OUT:-${TMPDIR:-/tmp}/govtest}
 
 kpackagetool6 --type KWin/Effect --upgrade "$EFFECT" >/dev/null 2>&1 \
@@ -35,6 +36,8 @@ for sc in "${SCENARIOS[@]}"; do
   # Every scenario starts from the defaults, except nostrip.
   kwriteconfig6 --file "$OUT/config/kwinrc" --group Effect-gnomeoverview --key ShowWorkspaceStrip \
     "$([ "$sc" = nostrip ] && echo false || echo true)"
+  kwriteconfig6 --file "$OUT/config/kwinrc" --group Effect-gnomeoverview --key DebugQuery \
+    "$([ "$sc" = search ] && echo konsole || echo '')"
   kwriteconfig6 --file "$OUT/config/kdeglobals" --group KDE --key AnimationDurationFactor "$SLOW"
 
   case $sc in
@@ -45,6 +48,7 @@ for sc in "${SCENARIOS[@]}"; do
     nostrip) PREP="$HERE/prep-neighbours.js"; MID="" ;;
     modes) PREP="$HERE/prep-maximized.js"; MID="" ;;
     apps) PREP="$HERE/prep-maximized.js"; MID="" ;;
+    search) PREP="$HERE/prep-maximized.js"; MID="" ;;
     *) echo "unknown scenario $sc"; overall=1; continue ;;
   esac
 

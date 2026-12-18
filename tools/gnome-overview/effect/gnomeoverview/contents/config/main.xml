@@ -12,5 +12,9 @@
         <entry name="ShowWorkspaceStrip" type="Bool">
             <default>true</default>
         </entry>
+        <!-- Test harness only: text typed into the search field on open. -->
+        <entry name="DebugQuery" type="String">
+            <default></default>
+        </entry>
     </group>
 </kcfg>

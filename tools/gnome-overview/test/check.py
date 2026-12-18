@@ -75,6 +75,19 @@ cur_at_close = next((s["cur"] for s in wins if s["t"] >= marks["close"]), None)
 late = [s for s in wins if s["t"] > marks["end"] - 1000]
 check("ends closed (hidden after close)", not late,
       f"{len(late)} samples after close, last f={late[-1]['f']} open={late[-1]['open']}" if late else "")
+if scenario == "search":
+    ss = [s for s in samples if s["k"] == "search" and s["open"] and s["query"]]
+    if not ss:
+        check("search: results shown", False, "no search samples")
+    else:
+        s = ss[-1]
+        check("search: Konsole is the first app", s["apps"][:1] == ["Konsole"], f"app row {s['apps']}")
+        boxes = [g["rect"] for g in s["groups"]] + ([s["appRow"]] if s["apps"] else [])
+        overlaps = [(a, b) for i, a in enumerate(boxes) for b in boxes[i + 1:]
+                    if a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]]
+        check("search: sections don't overlap", not overlaps, f"{overlaps[:1]}" if overlaps else "")
+        check("search: highlight starts on the first item", s["current"] == 0, f"current={s['current']}")
+
 if scenario == "apps":
     grids = [s for s in samples if s["k"] == "grid" and s["open"]]
     if not grids:

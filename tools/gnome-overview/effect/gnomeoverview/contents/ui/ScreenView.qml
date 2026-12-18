@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Effects
 import org.kde.kirigami as Kirigami
-import org.kde.milou as Milou
 import org.kde.kwin as KWinComponents
 import org.kde.kwin.private.effects
 
@@ -28,6 +27,9 @@ FocusScope {
         function onActivatedChanged() {
             if (effect.activated) {
                 searchField.text = "";
+                if (effect.debugLog && effect.configuration.DebugQuery) {
+                    searchField.text = effect.configuration.DebugQuery;
+                }
                 container.forceActiveFocus();
             }
         }
@@ -157,11 +159,11 @@ FocusScope {
                 event.accepted = true;
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                 if (container.searching) {
-                    results.runCurrentIndex(event);
+                    searchView.runCurrent();
                 }
                 event.accepted = true;
-            } else if (container.searching) {
-                results.navigationKeyHandler(event);
+            } else if (container.searching && searchView.navigate(event.key)) {
+                event.accepted = true;
             }
         }
     }
@@ -185,34 +187,18 @@ FocusScope {
 
     readonly property real contentTop: searchField.y + searchField.height + Kirigami.Units.gridUnit * 1.5
 
-    // ---- Search results (replace the window grid while typing) --------------
-    Rectangle {
-        id: resultsCard
-        anchors.horizontalCenter: parent.horizontalCenter
+    // ---- Search results (replace the windows / app grid while typing) --------
+    SearchView {
+        id: searchView
+        x: Kirigami.Units.gridUnit * 2
         y: container.contentTop
-        width: Math.min(Kirigami.Units.gridUnit * 36, parent.width * 0.5)
-        height: Math.min(results.contentHeight + Kirigami.Units.largeSpacing * 2,
-                         parent.height - y - Kirigami.Units.gridUnit * 3)
-        radius: Kirigami.Units.cornerRadius * 3
-        color: Qt.alpha(Kirigami.Theme.backgroundColor, 0.85)
+        width: parent.width - Kirigami.Units.gridUnit * 4
+        height: parent.height - y - Kirigami.Units.gridUnit
+        query: searchField.text
         visible: opacity > 0
         opacity: container.searching ? container.f : 0
         Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
-
-        Milou.ResultsView {
-            id: results
-            anchors.fill: parent
-            anchors.margins: Kirigami.Units.largeSpacing
-            clip: true
-            queryString: searchField.text
-            queryField: searchField
-            limit: 15
-            onActivated: effect.deactivate()
-            onUpdateQueryString: (text, cursorPosition) => {
-                searchField.text = text;
-                searchField.cursorPosition = cursorPosition;
-            }
-        }
+        onActivated: effect.deactivate()
     }
 
     // ---- Workspaces: one window grid per workspace, side by side ------------

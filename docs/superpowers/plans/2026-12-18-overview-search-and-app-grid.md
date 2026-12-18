@@ -787,7 +787,7 @@ Expected: the three `search:` checks PASS, and the app row starts with `Konsole`
 
 - [ ] **Step 5: Mutation-check, then commit**
 
-Change `if (cat === appCategory)` to `if (false)` and expect `search: Konsole is the first app` to FAIL. Change the card `anchors.horizontalCenter` line into `y: 0` and expect `search: sections don't overlap` to FAIL. Restore both.
+Change `if (cat === appCategory)` to `if (false)` and expect `search: Konsole is the first app` to FAIL. Change the results `Column`'s `spacing: Kirigami.Units.gridUnit` to `spacing: -Kirigami.Units.gridUnit * 4` and expect `search: sections don't overlap` to FAIL. Restore both.
 
 ```bash
 git add effect test && git commit -m "gnome-overview: GNOME-style search results"
