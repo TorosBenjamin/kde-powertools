@@ -75,6 +75,30 @@ cur_at_close = next((s["cur"] for s in wins if s["t"] >= marks["close"]), None)
 late = [s for s in wins if s["t"] > marks["end"] - 1000]
 check("ends closed (hidden after close)", not late,
       f"{len(late)} samples after close, last f={late[-1]['f']} open={late[-1]['open']}" if late else "")
+if scenario == "apps":
+    grids = [s for s in samples if s["k"] == "grid" and s["open"]]
+    if not grids:
+        check("apps: grid shown", False, "no grid samples")
+    else:
+        g = grids[-1]
+        cells = g["cells"]   # [x, y, w, h, page] in grid coordinates
+        check("apps: every app has a cell", g["count"] > 0 and len(cells) == g["count"],
+              f"{len(cells)} cells for {g['count']} apps")
+        overlaps = [(a, b) for i, a in enumerate(cells) for b in cells[i + 1:]
+                    if a[4] == b[4] and a[0] < b[0] + b[2] and b[0] < a[0] + a[2]
+                    and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]]
+        check("apps: cells on a page don't overlap", not overlaps,
+              f"{len(overlaps)} overlapping pairs" if overlaps else "")
+        outside = [c for c in cells if not (c[4] * g["w"] - TOL <= c[0] and
+                   c[0] + c[2] <= (c[4] + 1) * g["w"] + TOL and 0 <= c[1] and c[1] + c[3] <= g["h"] + TOL)]
+        check("apps: every cell inside its page", not outside,
+              f"{len(outside)} cells outside, e.g. {outside[0]}" if outside else "")
+        gx, gy, gw, gh = g["rect"]
+        check("apps: grid inside the screen", gx >= 0 and gy >= 0 and gx + gw <= g["sw"] + TOL
+              and gy + gh <= g["sh"] + TOL, f"grid rect {g['rect']} on {g['sw']}x{g['sh']}")
+        check("apps: pages tile the width",
+              g["pages"] == -(-g["count"] // g["perPage"]), f"{g['pages']} pages for {g['count']} apps at {g['perPage']}/page")
+
 if scenario == "modes":
     states = [("closed" if not s["open"] else s["mode"]) for s in samples
               if s["k"] == "ev" and s["ev"] == "state"]

@@ -435,7 +435,7 @@ Expected: all five `apps:` checks PASS, with a non-zero count (about 89 on the d
 
 - [ ] **Step 5: Mutation-check, then commit**
 
-Change `readonly property real cellH: Kirigami.Units.gridUnit * 7.5` to `... * 2` and expect `apps: cells on a page don't overlap` to FAIL. Change `x: p * grid.width + ...` to `x: grid.marginX + ...` and expect `apps: every cell inside its page` to FAIL. Restore both.
+In the cell delegate change `height: grid.cellH` to `height: grid.cellH * 1.5` and expect `apps: cells on a page don't overlap` to FAIL. Change `x: p * grid.width + ...` to `x: grid.marginX + ...` and expect `apps: every cell inside its page` to FAIL. Restore both.
 
 ```bash
 git add effect test && git commit -m "gnome-overview: A-Z paged app grid"

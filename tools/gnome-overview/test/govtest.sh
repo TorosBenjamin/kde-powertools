@@ -8,6 +8,7 @@
 #              afterswitch - Super pressed right after a Super+N workspace switch
 #              nostrip - workspace thumbnails turned off (ShowWorkspaceStrip=false)
 #              modes - Super / Super+A transitions
+#              apps - Super+A app grid
 # env: SLOW=n  animation slow-down factor (default 3, more samples per animation)
 #      SHOTS=1 also save a screenshot when the overview is open (for looks only)
 #
@@ -18,7 +19,7 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 EFFECT="$HERE/../effect/gnomeoverview"
 SLOW=${SLOW:-3}
-SCENARIOS=("$@"); [ ${#SCENARIOS[@]} -eq 0 ] && SCENARIOS=(stack switch doubletap afterswitch nostrip modes)
+SCENARIOS=("$@"); [ ${#SCENARIOS[@]} -eq 0 ] && SCENARIOS=(stack switch doubletap afterswitch nostrip modes apps)
 OUTROOT=${GOVTEST_OUT:-${TMPDIR:-/tmp}/govtest}
 
 kpackagetool6 --type KWin/Effect --upgrade "$EFFECT" >/dev/null 2>&1 \
@@ -43,6 +44,7 @@ for sc in "${SCENARIOS[@]}"; do
     afterswitch) PREP="$HERE/prep-neighbours.js"; MID="" ;;
     nostrip) PREP="$HERE/prep-neighbours.js"; MID="" ;;
     modes) PREP="$HERE/prep-maximized.js"; MID="" ;;
+    apps) PREP="$HERE/prep-maximized.js"; MID="" ;;
     *) echo "unknown scenario $sc"; overall=1; continue ;;
   esac
 
@@ -81,6 +83,10 @@ for sc in "${SCENARIOS[@]}"; do
       inv GnomeOverviewApps; sleep 1.5
       mark close
       inv GnomeOverviewApps; sleep 3
+      mark end
+    elif [ "$SC" = apps ]; then
+      mark open;  inv GnomeOverviewApps; sleep 3
+      mark close; inv GnomeOverviewApps; sleep 3
       mark end
     elif [ "$SC" = afterswitch ]; then
       # Super+1-style switch, then press Super while the slide still runs.

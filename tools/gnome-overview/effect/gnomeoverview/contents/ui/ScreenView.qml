@@ -166,6 +166,23 @@ FocusScope {
         }
     }
 
+    // ---- App grid (Super+A) ----------------------------------------------------
+    AppGrid {
+        id: appGrid
+        x: Kirigami.Units.gridUnit * 2
+        y: container.contentTop
+        width: parent.width - Kirigami.Units.gridUnit * 4
+        height: parent.height - y - Kirigami.Units.gridUnit
+        visible: opacity > 0
+        opacity: effect.activated && effect.mode === "apps" && !container.searching ? container.f : 0
+        Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
+        onActivated: effect.deactivate()
+        Connections {
+            target: effect
+            function onActivatedChanged() { if (effect.activated) appGrid.reset(); }
+        }
+    }
+
     readonly property real contentTop: searchField.y + searchField.height + Kirigami.Units.gridUnit * 1.5
 
     // ---- Search results (replace the window grid while typing) --------------
