@@ -341,6 +341,35 @@ FocusScope {
                     // only orders it within the cell; order the cells too.
                     z: activeDragHandler.active ? 100000 : window.stackingOrder
 
+                    // KWin draws a 6 px highlight-colour border around the hovered
+                    // window. Keep its show/hide logic (hover, keyboard selection,
+                    // hidden while dragging) but restyle it to match the rest of
+                    // the overview: a soft translucent rounded plate behind the window.
+                    property bool hoverFrameStyled: false
+                    function findHoverFrame(item, depth) {
+                        for (const c of item.children) {
+                            if (c.border !== undefined && c.border.width === 6 && c.color.a === 0) {
+                                return c;
+                            }
+                            const r = depth > 0 ? findHoverFrame(c, depth - 1) : null;
+                            if (r) {
+                                return r;
+                            }
+                        }
+                        return null;
+                    }
+                    Component.onCompleted: {
+                        const frame = findHoverFrame(contentItem, 3);
+                        if (frame) {
+                            frame.z = -1;                    // behind the window image
+                            frame.border.width = 0;
+                            frame.anchors.margins = -Kirigami.Units.largeSpacing * 1.5;
+                            frame.radius = Kirigami.Units.cornerRadius * 3;
+                            frame.color = Qt.alpha(Kirigami.Theme.textColor, 0.18);
+                            hoverFrameStyled = true;
+                        }
+                    }
+
                     // ---- Test harness logging (effect.debugLog only) -------------
                     function govLog(tag) {
                         const r = contentItem.mapToItem(container, 0, 0, contentItem.width, contentItem.height);
@@ -349,7 +378,7 @@ FocusScope {
                             f: +container.f.toFixed(4), scroll: +container.scroll.toFixed(4),
                             cur: container.currentIndex, open: effect.activated, page: page.index,
                             id: String(window.internalId), cap: window.caption.slice(0, 24),
-                            so: window.stackingOrder, z: z,
+                            so: window.stackingOrder, z: z, hf: hoverFrameStyled,
                             x: +r.x.toFixed(1), y: +r.y.toFixed(1), w: +r.width.toFixed(1), h: +r.height.toFixed(1),
                             rx: window.x - window.output.geometry.x, ry: window.y - window.output.geometry.y,
                             rw: window.width, rh: window.height }));

@@ -118,6 +118,12 @@ for ph, (a, b) in {"open": ("open", open_end), "close": ("close", "end")}.items(
     check(f"{ph}: smooth, no overshoot", ok,
           f"worst {worst[2]} step-back {worst[0]:.1f}px, overshoot {worst[1]:.1f}px" if worst[2] else "")
 
+# 7. KWin's hover outline was found and restyled (guards against KWin changing
+#    WindowHeapDelegate; without this the thick highlight border comes back).
+if wins:
+    bad = sorted({s["cap"] for s in wins if not s.get("hf")})
+    check("hover frame restyled on every window", not bad, f"not found for {bad}" if bad else "")
+
 # 3. Overlapping windows are drawn in real stacking order.
 bad = []
 by_t = defaultdict(list)
