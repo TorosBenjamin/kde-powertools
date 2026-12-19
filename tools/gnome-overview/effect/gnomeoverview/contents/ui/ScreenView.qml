@@ -195,6 +195,9 @@ FocusScope {
         // left the search sections stacked and the app row 0 x 0.
         opacity: status === Loader.Ready && effect.activated && effect.mode === "apps" && !container.searching
                  ? container.f : 0
+        // Transparent items still take clicks: a click on a search result must
+        // not reach the app or the Shut Down button hidden underneath it.
+        enabled: effect.activated && effect.mode === "apps" && !container.searching
         Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
         sourceComponent: AppGrid {
             onActivated: effect.deactivate()
@@ -215,6 +218,7 @@ FocusScope {
         active: container.searching || status === Loader.Ready
         // Hidden by opacity only (see the app grid loader above).
         opacity: container.searching ? container.f : 0
+        enabled: effect.activated && container.searching
         Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
         sourceComponent: SearchView {
             query: searchField.text

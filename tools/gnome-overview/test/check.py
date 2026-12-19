@@ -127,6 +127,17 @@ if scenario == "apps":
         check("apps: every cell inside its page", not outside,
               f"{len(outside)} cells outside, e.g. {outside[0]}" if outside else "")
         gx, gy, gw, gh = g["rect"]
+        names = [p["name"] for p in g["power"]]
+        check("apps: session buttons include Sleep", "Sleep" in names, f"buttons {names}")
+        hit = lambda a, b: (a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3])
+        rects = [p["rect"] for p in g["power"]]
+        cell_area = [gx, gy, gw, g["h"]]
+        bad = [r for i, r in enumerate(rects) if r[2] <= 0 or r[3] <= 0
+               or r[0] < gx - TOL or r[0] + r[2] > gx + gw + TOL or r[1] + r[3] > gy + gh + TOL
+               or r[1] < cell_area[1] + cell_area[3] - TOL or hit(r, g["dots"])
+               or any(hit(r, q) for q in rects[i + 1:])]
+        check("apps: session buttons clear of apps and page dots", rects and not bad, f"{bad[:1]}")
+        check("apps: grid takes clicks while shown", g["enabled"], "")
         check("apps: grid inside the screen", gx >= 0 and gy >= 0 and gx + gw <= g["sw"] + TOL
               and gy + gh <= g["sh"] + TOL, f"grid rect {g['rect']} on {g['sw']}x{g['sh']}")
         check("apps: pages tile the width",

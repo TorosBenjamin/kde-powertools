@@ -13,6 +13,7 @@ A GNOME-style overview for KWin 6. Press **Super**.
 - **Super+A** opens the overview on an app grid: every application A–Z in
   pages (scroll or ←/→ to page, click or Enter to launch). Super+A again or Esc
   closes it; Super switches to the workspaces.
+  Sleep, Log Out, Restart and Shut Down are at the bottom right.
 - Search shows matching apps as large icons first, then results from other
   sources (files, settings, windows…) in cards. Arrow keys move the
   highlight, Enter runs it.

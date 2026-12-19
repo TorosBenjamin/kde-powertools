@@ -4,6 +4,7 @@
 import QtQuick
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.private.kicker as Kicker
+import org.kde.plasma.private.sessions as Sessions
 
 Item {
     id: grid
@@ -139,9 +140,77 @@ Item {
         }
     }
 
+    // Session buttons, bottom right. Log out / restart / shut down go through
+    // Plasma's usual confirmation screen.
+    Sessions.SessionManagement { id: session }
+    readonly property var powerActions: [
+        { name: "Sleep", icon: "system-suspend", can: session.canSuspend, run: () => session.suspend() },
+        { name: "Log Out", icon: "system-log-out", can: session.canLogout, run: () => session.requestLogout() },
+        { name: "Restart", icon: "system-reboot", can: session.canReboot, run: () => session.requestReboot() },
+        { name: "Shut Down", icon: "system-shutdown", can: session.canShutdown, run: () => session.requestShutdown() },
+    ].filter(a => a.can)
+    Item {
+        id: powerBar
+        property string hoveredName: ""
+        width: grid.powerActions.length * grid.dotsH
+        height: grid.dotsH
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        Text {
+            anchors.right: parent.left
+            anchors.rightMargin: Kirigami.Units.largeSpacing
+            anchors.verticalCenter: parent.verticalCenter
+            text: powerBar.hoveredName
+            color: Kirigami.Theme.textColor
+            style: Text.Raised
+            styleColor: Qt.rgba(0, 0, 0, 0.35)
+        }
+        Repeater {
+            id: powerRepeater
+            model: grid.powerActions
+            delegate: Item {
+                id: powerButton
+                required property var modelData
+                required property int index
+                x: index * grid.dotsH
+                width: grid.dotsH
+                height: grid.dotsH
+                Rectangle {
+                    anchors.fill: parent
+                    radius: width / 2
+                    color: Qt.alpha(Kirigami.Theme.textColor, 0.18)
+                    visible: powerHover.hovered
+                }
+                Kirigami.Icon {
+                    anchors.centerIn: parent
+                    width: Kirigami.Units.iconSizes.smallMedium
+                    height: width
+                    source: powerButton.modelData.icon
+                }
+                HoverHandler {
+                    id: powerHover
+                    onHoveredChanged: {
+                        if (hovered) {
+                            powerBar.hoveredName = powerButton.modelData.name;
+                        } else if (powerBar.hoveredName === powerButton.modelData.name) {
+                            powerBar.hoveredName = "";
+                        }
+                    }
+                }
+                TapHandler {
+                    onTapped: {
+                        grid.activated();   // close the overview first
+                        powerButton.modelData.run();
+                    }
+                }
+            }
+        }
+    }
+
     // Page dots. Positioned by hand: Row/Column don't lay out in views created
     // after the overview opened (see SearchView.qml).
     Item {
+        id: dots
         readonly property real dot: Kirigami.Units.largeSpacing * 1.5
         readonly property real step: dot + Kirigami.Units.largeSpacing
         width: grid.pages * step - Kirigami.Units.largeSpacing
@@ -180,8 +249,16 @@ Item {
                     cells.push([+c.x.toFixed(1), +c.y.toFixed(1), c.width, c.height, c.p]);
                 }
             }
+            const box = i => { const b = i.mapToItem(null, 0, 0, i.width, i.height); return [b.x, b.y, b.width, b.height]; };
+            const power = [];
+            for (let i = 0; i < powerRepeater.count; i++) {
+                const b = powerRepeater.itemAt(i);
+                if (b) {
+                    power.push({ name: b.modelData.name, rect: box(b) });
+                }
+            }
             console.log("GOV " + JSON.stringify({
-                k: "grid", t: Date.now(), open: effect.activated, shown: grid.parent.opacity > 0.01, count: grid.count,
+                power: power, dots: box(dots), enabled: grid.enabled, k: "grid", t: Date.now(), open: effect.activated, shown: grid.parent.opacity > 0.01, count: grid.count,
                 perPage: grid.perPage, pages: grid.pages, page: grid.page,
                 w: grid.width, h: strip.height, sw: grid.Window.width, sh: grid.Window.height,
                 rect: [+r.x.toFixed(1), +r.y.toFixed(1), +r.width.toFixed(1), +r.height.toFixed(1)],
