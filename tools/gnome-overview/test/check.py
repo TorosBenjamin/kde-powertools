@@ -100,6 +100,10 @@ if scenario == "search":
         overlaps = [(a, b) for i, a in enumerate(boxes) for b in boxes[i + 1:]
                     if a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]]
         check("search: sections don't overlap", not overlaps, f"{overlaps[:1]}" if overlaps else "")
+        # Plugins report one by one (~20 model changes per query); re-creating
+        # the items for each one made typing stall KWin for up to 0.7 s.
+        check("search: results are built in batches", 1 <= s["builds"] <= s["changes"] / 2,
+              f"built {s['builds']} times for {s['changes']} model changes")
         check("search: highlight starts on the first item", s["current"] == 0, f"current={s['current']}")
 
 if scenario == "apps":

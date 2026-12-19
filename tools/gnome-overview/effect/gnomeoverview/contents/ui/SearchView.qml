@@ -25,13 +25,36 @@ Item {
         id: results
         queryString: view.query
         limit: 50
-        onModelReset: view.rebuild()
-        onRowsInserted: view.rebuild()
-        onRowsRemoved: view.rebuild()
-        onDataChanged: view.rebuild()
+        onModelReset: view.scheduleRebuild()
+        onRowsInserted: view.scheduleRebuild()
+        onRowsRemoved: view.scheduleRebuild()
+        onDataChanged: view.scheduleRebuild()
+    }
+
+    // Search plugins report one by one, ~20 model changes per keystroke. Each
+    // rebuild re-creates the result items on KWin's main thread, so batch them
+    // and skip the ones that change nothing visible.
+    property bool stale: false
+    property string signature: ""
+    property string builtQuery: ""
+    property int changes: 0       // model change signals received (test log)
+    property int builds: 0        // times the result items were re-created (test log)
+    Timer {
+        id: rebuildTimer
+        interval: 15
+        onTriggered: view.rebuild()
+    }
+    function scheduleRebuild() {
+        changes++;
+        stale = true;
+        if (!rebuildTimer.running) {
+            rebuildTimer.start();
+        }
     }
 
     function rebuild() {
+        rebuildTimer.stop();
+        stale = false;
         const apps = [], byCat = {}, order = [];
         for (let row = 0; row < results.rowCount(); row++) {
             const ix = results.index(row, 0);
@@ -49,10 +72,24 @@ Item {
                 if (byCat[cat].length < maxRowsPerGroup) byCat[cat].push(item);
             }
         }
+        const newGroups = order.map(n => ({ name: n, items: byCat[n] }));
+        const key = i => [i.row, i.text, i.subtext, String(i.icon)];
+        const newSignature = JSON.stringify([apps.map(key), newGroups.map(g => [g.name, g.items.map(key)])]);
+        const sameQuery = builtQuery === query;
+        builtQuery = query;
+        if (newSignature === signature) {
+            if (!sameQuery) {
+                current = 0;
+            }
+            return;
+        }
+        signature = newSignature;
+        builds++;
         appItems = apps;
-        groups = order.map(n => ({ name: n, items: byCat[n] }));
+        groups = newGroups;
         flat = apps.map(a => a.row).concat(...groups.map(g => g.items.map(i => i.row)));
-        current = 0;
+        // Late results for the same query must not move the highlight.
+        current = sameQuery ? Math.max(0, Math.min(flat.length - 1, current)) : 0;
     }
 
     function navigate(key) {
@@ -64,14 +101,23 @@ Item {
         current = Math.max(0, Math.min(flat.length - 1, current + step));
         return true;
     }
-    function run(row) {
+    function run(row, text) {
+        // The model may have changed since the items were built: never launch a
+        // row that no longer holds what was clicked.
+        if (stale && String(results.data(results.index(row, 0), Qt.DisplayRole) || "") !== text) {
+            rebuild();
+            return;
+        }
         if (results.run(results.index(row, 0))) {
             view.activated();
         }
     }
     function runCurrent() {
+        if (stale) {
+            rebuild();
+        }
         if (flat.length > 0) {
-            run(flat[current]);
+            run(flat[current], "");
         }
     }
 
@@ -150,7 +196,7 @@ Item {
                         wrapMode: Text.Wrap
                     }
                     HoverHandler { id: appHover; onHoveredChanged: if (hovered) view.current = appCell.index }
-                    TapHandler { onTapped: view.run(appCell.modelData.row) }
+                    TapHandler { onTapped: view.run(appCell.modelData.row, appCell.modelData.text) }
                 }
             }
         }
@@ -229,7 +275,7 @@ Item {
                             elide: Text.ElideMiddle
                         }
                         HoverHandler { id: rowHover; onHoveredChanged: if (hovered) view.current = rowItem.nav }
-                        TapHandler { onTapped: view.run(rowItem.modelData.row) }
+                        TapHandler { onTapped: view.run(rowItem.modelData.row, rowItem.modelData.text) }
                     }
                 }
             }
@@ -256,7 +302,7 @@ Item {
             console.log("GOV " + JSON.stringify({
                 k: "search", t: Date.now(), open: effect.activated, shown: view.parent.opacity > 0.01, query: view.query,
                 apps: view.appItems.map(a => a.text), appRow: box(appRow),
-                groups: groups, current: view.current }));
+                groups: groups, current: view.current, builds: view.builds, changes: view.changes }));
         }
     }
 }
